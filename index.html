@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Metano</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b4ea2">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Metano">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b4ea2;color:#fff;font:16px/1.5 system-ui,-apple-system,sans-serif;padding:24px}
+.box{width:100%;max-width:360px;text-align:center}
+.logo{width:96px;height:96px;border-radius:22px;margin:0 auto 16px;display:block}
+h1{font-size:26px;margin:0 0 18px}
+input[type=password]{width:100%;font-size:17px;padding:14px;border:0;border-radius:12px;color:#0d1b2a}
+label.rem{display:flex;gap:8px;align-items:center;justify-content:center;margin:14px 0;font-size:15px}
+label.rem input{width:20px;height:20px}
+button{width:100%;min-height:52px;border:0;border-radius:12px;background:#ffcc00;color:#0d1b2a;font-size:17px;font-weight:700;cursor:pointer}
+.msg{min-height:1.5em;margin-top:12px;color:#ffe58a}
+</style>
+</head>
+<body>
+<form class="box" id="f" autocomplete="off">
+  <img class="logo" src="icon-192.png" alt="">
+  <h1>Metano</h1>
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+  <label class="rem"><input id="rem" type="checkbox" checked> Ricordami su questo dispositivo</label>
+  <button type="submit" id="go">Entra</button>
+  <div class="msg" id="msg" aria-live="polite"></div>
+</form>
+<script>
+(function(){
+var $=function(id){return document.getElementById(id)};
+var ITER=600000,KEYNAME="metano-chiave";
+function msg(t){$("msg").textContent=t||""}
+function b64(u){var s="";for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
+function unb64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+function hex(u){return Array.prototype.map.call(u,function(x){return("0"+x.toString(16)).slice(-2)}).join("")}
+var binP=null;
+function getBin(){if(!binP)binP=fetch("app.bin",{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error("nobin");return r.arrayBuffer()}).then(function(b){var u=new Uint8Array(b);
+  if(String.fromCharCode(u[0],u[1],u[2],u[3])!=="MET1")throw new Error("nobin");return{salt:u.slice(4,20),iv:u.slice(20,32),ct:u.slice(32)}});return binP}
+function decrypt(key,bin){return crypto.subtle.decrypt({name:"AES-GCM",iv:bin.iv},key,bin.ct)}
+function gunzip(buf){var ds=new DecompressionStream("gzip");return new Response(new Blob([buf]).stream().pipeThrough(ds)).text()}
+function start(text){
+  var p=JSON.parse(text),files={"stazioni.json":p.stazioni,"localita.json":p.localita},orig=window.fetch.bind(window);
+  window.fetch=function(u,o){var s=typeof u==="string"?u:(u&&u.url)||"";var n=s.split("?")[0].split("/").pop();
+    if(files[n]!==undefined)return Promise.resolve(new Response(files[n],{headers:{"Content-Type":"application/json"}}));return orig(u,o)};
+  document.open();document.write(p.index);document.close();
+}
+function tryKey(key,bin){return decrypt(key,bin).then(gunzip).then(start)}
+function saved(){try{var s=JSON.parse(localStorage.getItem(KEYNAME)||"null");return s}catch(e){return null}}
+if(!window.crypto||!crypto.subtle||!window.DecompressionStream){msg("Questo browser è troppo vecchio: aggiorna Safari o Chrome.");return}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(function(){});
+// accesso automatico con la chiave ricordata
+var s=saved();
+if(s){msg("Apro…");getBin().then(function(bin){if(s.salt!==hex(bin.salt))throw new Error("old");
+  return crypto.subtle.importKey("raw",unb64(s.k),{name:"AES-GCM"},false,["decrypt"]).then(function(k){return tryKey(k,bin)})})
+  .catch(function(e){if(e&&e.message==="nobin")msg("App non raggiungibile: controlla la connessione.");else{try{localStorage.removeItem(KEYNAME)}catch(x){}msg("")}})}
+$("f").addEventListener("submit",function(ev){ev.preventDefault();var pw=$("pw").value;if(!pw){msg("Scrivi la password.");return}
+  msg("Verifico…");$("go").disabled=true;
+  getBin().then(function(bin){
+    return crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]).then(function(base){
+      return crypto.subtle.deriveKey({name:"PBKDF2",salt:bin.salt,iterations:ITER,hash:"SHA-256"},base,{name:"AES-GCM",length:256},true,["decrypt"])})
+    .then(function(key){return decrypt(key,bin).then(function(buf){
+      if($("rem").checked){return crypto.subtle.exportKey("raw",key).then(function(raw){try{localStorage.setItem(KEYNAME,JSON.stringify({k:b64(new Uint8Array(raw)),salt:hex(bin.salt)}))}catch(e){}return buf})}
+      return buf})})
+    .then(gunzip).then(start)})
+  .catch(function(e){$("go").disabled=false;msg(e&&e.message==="nobin"?"App non raggiungibile: controlla la connessione.":"Password errata.")})});
+})();
+</script>
+</body>
+</html>
